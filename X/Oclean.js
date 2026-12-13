@@ -1,33 +1,50 @@
-// Oclean SignIn only - Stash V2.0
-(function () {
-  const title = 'Oclean 每日签到';
-  function log(s) { console.log('[Oclean 签到] ' + s); }
-  function finish(s) { log(s); try { $notification.post(title, s, ''); } finally { $done(); } }
-  const member = $persistentStore.read('Oclean');
-  if (!member) return finish('未找到 Cookie');
-  const body = 'action=SignIn&SignInSource=2&clientType=2';
-  log('POST ' + body + '; Cookie 已读取');
-  try {
-    $httpClient.post({
-      url: 'https://mall.oclean.com/API/VshopProcess.ashx',
-      headers: {'Cookie': 'Shop-Member=' + member, 'Content-Type': 'application/x-www-form-urlencoded'},
-      body: body
-    }, function (err, res, data) {
-      if (err) return finish('网络请求失败（详情省略）');
-      const status = res && (res.status || res.statusCode);
-      log('HTTP ' + status);
-      if (Number(status) !== 200) return finish('HTTP 请求异常');
-      let r;
-      try { r = typeof data === 'string' ? JSON.parse(data) : data; } catch (_) { return finish('非 JSON 响应'); }
-      if (!r || typeof r !== 'object') return finish('响应格式异常');
-      const code = String(r.Code);
-      const message = typeof r.Message === 'string' ? r.Message : '';
-      const safeMessage = /^(已经签到过了|今日已签到|签到成功|未登录|请登录|登录失效|登录过期|action不能为空|活动已经结束！)[！。!]?$/i.test(message) ? message : '其他响应（正文省略）';
-      log(JSON.stringify({Status: ['OK','NO'].includes(r.Status) ? r.Status : '未知', Code: /^\d+$/.test(code) ? code : '未知', Message: safeMessage, DataType: typeof r.Data}));
-      if (r.Status === 'OK' && (code === '3' || /已经签到|已签到/.test(message))) return finish('今日已经签到，无需重复执行');
-      if (r.Status === 'OK' && (code === '1' || /签到成功/.test(message))) return finish('服务器返回签到成功（积分请以账户为准）');
-      if (/未登录|请登录|登录失效|登录过期/.test(message)) return finish('登录凭证可能失效');
-      return finish('签到结果未确认：' + safeMessage);
+// Oclean Stash V3.0 — based on API parameters documented by zZPiglet
+// https://github.com/zZPiglet/Task/blob/master/Oclean/Oclean.js
+// Cron only. Existing persistent key: Oclean.
+const KEY = 'Oclean';
+const SIGN = 'https://mall.oclean.com/API/VshopProcess.ashx';
+const DRAW = 'https://mall.oclean.com/api/VshopProcess.ashx?action=ActivityDraw';
+function log(s) { console.log('[Oclean V3.0] ' + s); }
+function post(url, body, cookie) {
+  return new Promise((resolve, reject) => {
+    $httpClient.post({url, headers: {'Cookie': 'Shop-Member=' + cookie, 'Content-Type': 'application/x-www-form-urlencoded'}, body}, (err, res, data) => {
+      try {
+        if (err) throw new Error('网络请求失败');
+        const status = Number(res && (res.status || res.statusCode));
+        log('HTTP ' + status);
+        if (!(status >= 200 && status < 300)) throw new Error('HTTP ' + status);
+        const r = JSON.parse(data);
+        if (!r || typeof r !== 'object') throw new Error('响应格式异常');
+        const d = r.Data && typeof r.Data === 'object' ? r.Data : {};
+        log(JSON.stringify({Status:r.Status, Code:r.Code, Message:r.Message, DataType:typeof r.Data, Msg:d.Msg, AwardGrade:d.AwardGrade, AwardSubName:d.AwardSubName, points:d.points, integral:d.integral}));
+        resolve(r);
+      } catch(e) { reject(e); }
     });
-  } catch (_) { finish('请求启动失败'); }
-})();
+  });
+}
+async function run() {
+  const cookie = $persistentStore.read(KEY);
+  if (!cookie) { $notification.post('欧可林', '缺少 Cookie', '请检查持久化键 Oclean'); return; }
+  let draw = '未知', sign = '未知';
+  log('Cookie 已读取');
+  try {
+    log('开始普通抽奖');
+    const r = await post(DRAW, 'ActivityId=9&clientType=2', cookie);
+    const d = r.Data && typeof r.Data === 'object' ? r.Data : {};
+    draw = r.Status === 'OK' ? [d.Msg || r.Message || '接口返回成功', d.AwardSubName].filter(Boolean).join('：') : (r.Message || '抽奖未成功');
+  } catch(e) { draw = '抽奖异常：' + e.message; }
+  log('抽奖：' + draw);
+  try {
+    log('开始签到');
+    const r = await post(SIGN, 'action=SignIn&SignInSource=2&clientType=2', cookie);
+    const d = r.Data && typeof r.Data === 'object' ? r.Data : {};
+    const code = String(r.Code);
+    if (r.Status === 'OK' && (code === '2' || code === '3' || /已经签到|已签到/.test(r.Message || ''))) sign = '今日已签到';
+    else if (r.Status === 'OK' && code === '1') { sign = '签到成功'; if (d.points != null) sign += '，获得 ' + d.points + ' 积分'; }
+    else sign = r.Message || '签到结果未知';
+    if (d.integral != null) sign += '，累计 ' + d.integral + ' 积分';
+  } catch(e) { sign = '签到异常：' + e.message; }
+  log('签到：' + sign);
+  $notification.post('欧可林每日任务', '抽奖：' + draw, '签到：' + sign);
+}
+run().catch(e => log('任务异常：' + e.message)).finally(() => $done());
