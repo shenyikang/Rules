@@ -1,10 +1,12 @@
-// Oclean Stash V3.0 — based on API parameters documented by zZPiglet
+// Oclean Stash V3.0 V2 — based on API parameters documented by zZPiglet
 // https://github.com/zZPiglet/Task/blob/master/Oclean/Oclean.js
 // Cron only. Existing persistent key: Oclean.
+// 付费转盘会消耗积分，仅在明确需要时改为 true。
+const ENABLE_PAID_DRAW = true;
 const KEY = 'Oclean';
 const SIGN = 'https://mall.oclean.com/API/VshopProcess.ashx';
 const DRAW = 'https://mall.oclean.com/api/VshopProcess.ashx?action=ActivityDraw';
-function log(s) { console.log('[Oclean V3.0] ' + s); }
+function log(s) { console.log('[Oclean V3.0 V2] ' + s); }
 function post(url, body, cookie) {
   return new Promise((resolve, reject) => {
     $httpClient.post({url, headers: {'Cookie': 'Shop-Member=' + cookie, 'Content-Type': 'application/x-www-form-urlencoded'}, body}, (err, res, data) => {
@@ -25,9 +27,9 @@ function post(url, body, cookie) {
 async function run() {
   const cookie = $persistentStore.read(KEY);
   if (!cookie) { $notification.post('欧可林', '缺少 Cookie', '请检查持久化键 Oclean'); return; }
-  let draw = '未知', sign = '未知';
+  let draw = '已关闭（付费抽奖）', sign = '未知';
   log('Cookie 已读取');
-  try {
+  if (ENABLE_PAID_DRAW) try {
     log('开始普通抽奖');
     const r = await post(DRAW, 'ActivityId=9&clientType=2', cookie);
     const d = r.Data && typeof r.Data === 'object' ? r.Data : {};
@@ -45,6 +47,18 @@ async function run() {
     if (d.integral != null) sign += '，累计 ' + d.integral + ' 积分';
   } catch(e) { sign = '签到异常：' + e.message; }
   log('签到：' + sign);
-  $notification.post('欧可林每日任务', '抽奖：' + draw, '签到：' + sign);
+  try {
+    $notification.post('欧可林每日任务', '签到：' + sign, '抽奖：' + draw);
+  } catch(e) { log('通知异常：' + e.message); }
 }
-run().catch(e => log('任务异常：' + e.message)).finally(() => $done());
+let finished = false;
+function finish() {
+  if (finished) return;
+  finished = true;
+  log('任务结束，调用 $done({})');
+  $done({});
+}
+run().then(finish, function(e) {
+  log('任务异常：' + e.message);
+  finish();
+});
