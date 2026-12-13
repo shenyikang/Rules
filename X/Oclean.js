@@ -2,7 +2,7 @@
 // https://github.com/zZPiglet/Task/blob/master/Oclean/Oclean.js
 // Cron only. Existing persistent key: Oclean.
 // 付费转盘会消耗积分，仅在明确需要时改为 true。
-const ENABLE_PAID_DRAW = true;
+const ENABLE_PAID_DRAW = false;
 const KEY = 'Oclean';
 const SIGN = 'https://mall.oclean.com/API/VshopProcess.ashx';
 const DRAW = 'https://mall.oclean.com/api/VshopProcess.ashx?action=ActivityDraw';
